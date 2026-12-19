@@ -1,0 +1,12 @@
+venv/
+.venv/
+__pycache__/
+*.pyc
+.env
+config/secrets.json
+data/*.db
+dist/
+build/
+*.spec
+.idea/
+.vscode/
