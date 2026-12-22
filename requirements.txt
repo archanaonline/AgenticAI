@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+python-multipart
+streamlit
+requests
+pandas
+pypdf
+python-docx
+chromadb
+sentence-transformers
+langchain-text-splitters
