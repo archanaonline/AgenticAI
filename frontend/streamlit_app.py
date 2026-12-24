@@ -2,6 +2,83 @@
 import streamlit as st
 import requests
 
+API_URL = "http://127.0.0.1:8000"
+st.subheader("AI Customer Support Assistant")
+
+if "messages" not in st.session_state:
+    st.session_state.messages = []
+for message in st.session_state.messages:
+
+    with st.chat_message(message["role"]):
+        st.markdown(message["content"])
+
+question = st.chat_input(
+    "Ask a question about your documents"
+)
+
+if question:
+
+    st.session_state.messages.append({
+        "role": "user",
+        "content": question
+    })
+
+    with st.chat_message("user"):
+        st.markdown(question)
+    with st.chat_message("assistant"):
+
+        with st.spinner("Searching knowledge base..."):
+
+            try:
+
+                response = requests.post(
+                    f"{API_URL}/chat",
+                    json={
+                        "question": question,
+                        "top_k": 3,
+                        "min_similarity": 0.3
+                    },
+                    timeout=120
+                )
+
+                response.raise_for_status()
+
+                result = response.json()
+
+                answer = result["answer"]
+
+                st.markdown(answer)
+
+                with st.expander("Retrieved Sources"):
+
+                    for source in result["sources"]:
+
+                        st.write(
+                            "Document:",
+                            source["filename"]
+                        )
+
+                        st.write(
+                            "Similarity:",
+                            source["similarity_score"]
+                        )
+
+                        st.write(source["content"])
+
+                        st.divider()
+
+                st.session_state.messages.append({
+                    "role": "assistant",
+                    "content": answer
+                })
+
+            except requests.RequestException:
+
+                st.error(
+                    "Unable to connect to the RAG API."
+                )
+
+
 from api_client import (
     check_backend,
     upload_document,

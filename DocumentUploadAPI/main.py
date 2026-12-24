@@ -11,7 +11,21 @@ from pydantic import BaseModel, Field
 from DocumentUploadAPI.service.text_chunking import (TextChunkingService)
 
 from DocumentUploadAPI.service.vector_store import (VectorStoreService)
+import logging
+from functools import lru_cache
+from fastapi import HTTPException
+from pydantic import BaseModel, Field
+from DocumentUploadAPI.service.retrieval_service import (
+    RetrievalService
+)
 
+from DocumentUploadAPI.service.llm_service import (
+    LLMService
+)
+
+from DocumentUploadAPI.service.rag_service import (
+    RAGService
+)
 
 app = FastAPI(
     title="Agentic AI Document Upload API",
@@ -21,7 +35,85 @@ app = FastAPI(
 
 vector_store = VectorStoreService()
 
+logger = logging.getLogger(__name__)
+
+retrieval_service = RetrievalService(
+    vector_store
+)
+
+
+@lru_cache(maxsize=1)
+def get_rag_service():
+
+    return RAGService(
+        retrieval_service=retrieval_service,
+        llm_service=LLMService()
+    )
+
 chunking_service = TextChunkingService(chunk_size=500, chunk_overlap=100)
+
+class ChatRequest(BaseModel):
+
+    question: str = Field(
+        min_length=1,
+        max_length=5000
+    )
+
+    top_k: int = Field(
+        default=3,
+        ge=1,
+        le=20
+    )
+
+    min_similarity: float = Field(
+        default=0.3,
+        ge=0,
+        le=1
+    )
+
+  
+@app.post("/retrieve")
+def retrieve_documents(request: ChatRequest):
+
+    documents = retrieval_service.retrieve_documents(
+        query=request.question,
+        top_k=request.top_k,
+        min_similarity=request.min_similarity
+    )
+
+    return {
+        "question": request.question,
+        "total_retrieved": len(documents),
+        "documents": documents
+    }
+
+@app.post("/chat")
+def chat(request: ChatRequest):
+
+    try:
+
+        rag_service = get_rag_service()
+
+        result = rag_service.ask_question(
+            question=request.question,
+            top_k=request.top_k,
+            min_similarity=request.min_similarity
+        )
+
+        return {
+            "status": "success",
+            **result
+        }
+
+    except Exception:
+
+        logger.exception("RAG response generation failed")
+
+        raise HTTPException(
+            status_code=500,
+            detail="Unable to generate response."
+        )
+  
 
 class ChunkRequest(BaseModel):
     text: str
