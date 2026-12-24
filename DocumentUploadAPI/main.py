@@ -1,14 +1,134 @@
 
+from aiohttp import request
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from pydantic import BaseModel
+from DocumentUploadAPI.service.text_chunking import (TextChunkingService)
 from pathlib import Path
 import shutil
 import uuid
+from pydantic import BaseModel, Field
+
+from DocumentUploadAPI.service.text_chunking import (TextChunkingService)
+
+from DocumentUploadAPI.service.vector_store import (VectorStoreService)
+
 
 app = FastAPI(
     title="Agentic AI Document Upload API",
     description="Upload documents for Agentic AI processing",
     version="1.0.0"
 )
+
+vector_store = VectorStoreService()
+
+chunking_service = TextChunkingService(chunk_size=500, chunk_overlap=100)
+
+class ChunkRequest(BaseModel):
+    text: str
+    filename: str = "document.txt"
+
+class KnowledgeRequest(BaseModel):
+
+    text: str = Field(min_length=1)
+    filename: str = "document.txt"
+
+
+class SearchRequest(BaseModel):
+
+    query: str = Field(min_length=1)
+    top_k: int = Field(default=3, ge=1, le=20)
+
+
+@app.post("/knowledge/store")
+def store_knowledge(request: KnowledgeRequest):
+
+    documents = (
+        chunking_service.create_document_chunks(
+            text=request.text,
+            filename=request.filename
+        )
+    )
+
+    stored_count = vector_store.add_documents(
+        documents
+    )
+
+    return {
+        "status": "success",
+        "filename": request.filename,
+        "chunks_stored": stored_count,
+        "total_vectors": (
+            vector_store.get_document_count()
+        )
+    }
+
+
+@app.post("/knowledge/search")
+def search_knowledge(request: SearchRequest):
+
+    results = vector_store.search(
+        query=request.query,
+        top_k=request.top_k
+    )
+
+    documents = results["documents"][0]
+    metadatas = results["metadatas"][0]
+    distances = results["distances"][0]
+
+    search_results = []
+
+    for document, metadata, distance in zip(
+        documents,
+        metadatas,
+        distances
+    ):
+
+        search_results.append({
+            "content": document,
+            "metadata": metadata,
+            "distance": distance,
+            "similarity_score": round(
+                1 - distance, 4
+            )
+        })
+
+    return {
+        "query": request.query,
+        "total_results": len(search_results),
+        "results": search_results
+    }
+
+@app.get("/knowledge/count")
+def knowledge_count():
+
+    return {
+        "collection": "customer_support_knowledge",
+        "total_vectors": (
+            vector_store.get_document_count()
+        )
+    }
+
+@app.post("/chunk")
+async def chunk_document(request: ChunkRequest):
+
+        documents = chunking_service.create_document_chunks(
+        text=request.text,
+        filename=request.filename
+    )
+
+        return {
+        "status": "success",
+        "filename": request.filename,
+        "total_chunks": len(documents),
+        "chunks": [
+            {
+                "content": doc.page_content,
+                "metadata": doc.metadata
+            }
+            for doc in documents
+        ]
+    }
+
 
 UPLOAD_DIR = Path(__file__).parent / "uploads"
 UPLOAD_DIR.mkdir(parents=True, exist_ok=True)
