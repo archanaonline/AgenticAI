@@ -72,11 +72,12 @@ if question:
                     "content": answer
                 })
 
-            except requests.RequestException:
-
-                st.error(
-                    "Unable to connect to the RAG API."
-                )
+            except requests.RequestException as e:
+                
+                st.error( "Unable to connect to the RAG API.")
+                st.write("Error Type:", type(e).__name__)
+                st.write("Error Details:", str(e))
+                st.exception(e)
 
 
 from api_client import (

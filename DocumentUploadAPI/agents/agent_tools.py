@@ -1,51 +1,55 @@
+
 import json
 import operator
 
-from typing import Type, type
+from typing import Type
 from pydantic import BaseModel, Field, PrivateAttr
 from crewai.tools import BaseTool
 
-from DocumentUploadAPI.service import retrieval_service
 
-# =====================================
-# Tool 1: Knowledge Base Search
-# =====================================
+# ==========================================
+# TOOL 1: KNOWLEDGE SEARCH
+# ==========================================
 
 class SearchInput(BaseModel):
 
     query: str = Field(
         ...,
-        description="Search query for knowledge base"
+        description="Knowledge base search query"
     )
+
 
 class KnowledgeSearchTool(BaseTool):
-        name: str = "knowledge_search"
-        description: str = (
-        "Search the customer support knowledge base "
-        "and return relevant document content, "
-        "source references and similarity scores."
-    )
-    
-        args_schema: Type[BaseModel] = SearchInput
 
-        _retrieval_service = PrivateAttr()
-        _retrieved_sources: list = PrivateAttr(
+    name: str = "knowledge_search"
+
+    description: str = (
+        "Search the customer support knowledge base "
+        "and retrieve relevant documents."
+    )
+
+    args_schema: Type[BaseModel] = SearchInput
+
+    _retrieval_service = PrivateAttr()
+
+    _retrieved_sources: list = PrivateAttr(
         default_factory=list
     )
 
-        def __init__(self, retrieval_service):
+    def __init__(self, retrieval_service):
 
-            super().__init__()
+        super().__init__()
 
-            self._retrieval_service = retrieval_service
-        @property
-        def retrieved_sources(self):
+        self._retrieval_service = retrieval_service
 
-            return list(self._retrieved_sources)
+    @property
+    def retrieved_sources(self):
 
-        def _run(self, query: str) -> str:
+        return list(self._retrieved_sources)
 
-            documents = (
+    def _run(self, query: str) -> str:
+
+        documents = (
             self._retrieval_service.retrieve_documents(
                 query=query,
                 top_k=3,
@@ -53,47 +57,58 @@ class KnowledgeSearchTool(BaseTool):
             )
         )
 
-            if not documents:
-             return "No relevant information found."
+        if not documents:
+            return "No relevant information found."
 
-            for document in documents:
+        for document in documents:
 
-                if document not in self._retrieved_sources:
-                    self._retrieved_sources.append(document)
+            if document not in self._retrieved_sources:
 
-                return json.dumps(
-                    documents,
-                    ensure_ascii=False
+                self._retrieved_sources.append(
+                    document
                 )
 
-# =====================================
-# Tool 2: Calculator
-# =====================================
+        return json.dumps(
+            documents,
+            ensure_ascii=False
+        )
+
+
+# ==========================================
+# TOOL 2: CALCULATOR
+# ==========================================
 
 class CalculatorInput(BaseModel):
 
-    number1: float
+    number1: float = Field(
+        ...,
+        description="First number"
+    )
 
-    number2: float
+    number2: float = Field(
+        ...,
+        description="Second number"
+    )
 
     operation: str = Field(
         ...,
-        description=(
-            "add, subtract, multiply or divide"
-        )
+        description="add, subtract, multiply or divide"
     )
-    class CalculatorTool(BaseTool):
 
-        name: str = "calculator"
+
+class CalculatorTool(BaseTool):
+
+    name: str = "calculator"
 
     description: str = (
-        "Perform addition, subtraction, "
-        "multiplication or division."
+        "Perform mathematical calculations including "
+        "addition, subtraction, multiplication "
+        "and division."
     )
 
-args_schema: Type[BaseModel] = CalculatorInput
+    args_schema: Type[BaseModel] = CalculatorInput
 
-def _run(
+    def _run(
         self,
         number1: float,
         number2: float,
@@ -122,15 +137,16 @@ def _run(
 
         return str(result)
 
-# =====================================
-# Tool 3: Evidence Validation
-# =====================================
+
+# ==========================================
+# TOOL 3: EVIDENCE VALIDATION
+# ==========================================
 
 class ValidationInput(BaseModel):
 
     quote: str = Field(
         ...,
-        description="Exact evidence quote to verify"
+        description="Evidence quote to validate"
     )
 
 
@@ -139,8 +155,8 @@ class EvidenceValidationTool(BaseTool):
     name: str = "validate_evidence"
 
     description: str = (
-        "Check whether an exact evidence quote "
-        "exists in previously retrieved documents."
+        "Validate whether an exact quote exists "
+        "in retrieved knowledge base documents."
     )
 
     args_schema: Type[BaseModel] = ValidationInput
@@ -173,7 +189,8 @@ class EvidenceValidationTool(BaseTool):
             if normalized_quote in content:
 
                 source = document["metadata"].get(
-                    "source", "Unknown"
+                    "source",
+                    "Unknown"
                 )
 
                 return f"Evidence found in {source}"

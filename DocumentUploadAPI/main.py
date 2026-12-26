@@ -1,6 +1,7 @@
 
 from aiohttp import request
 from fastapi import FastAPI, UploadFile, File, HTTPException
+from fastapi.concurrency import run_in_threadpool
 from pydantic import BaseModel
 from DocumentUploadAPI.service.text_chunking import (TextChunkingService)
 from pathlib import Path
@@ -11,10 +12,12 @@ from pydantic import BaseModel, Field
 from DocumentUploadAPI.service.text_chunking import (TextChunkingService)
 
 from DocumentUploadAPI.service.vector_store import (VectorStoreService)
+
 import logging
 from functools import lru_cache
 from fastapi import HTTPException
 from pydantic import BaseModel, Field
+
 from DocumentUploadAPI.service.retrieval_service import (
     RetrievalService
 )
@@ -26,12 +29,115 @@ from DocumentUploadAPI.service.llm_service import (
 from DocumentUploadAPI.service.rag_service import (
     RAGService
 )
+from fastapi import Request
+from fastapi.responses import JSONResponse
+from fastapi.exceptions import RequestValidationError
+from DocumentUploadAPI.safety.exceptions import (
+    ApplicationError
+)
+
+from DocumentUploadAPI.safety.logging_config import (
+    logger
+)
+
+from DocumentUploadAPI.safety.safe_agent_service import (
+    SafeAgentService
+)
+
+from DocumentUploadAPI.safety.model_monitor import (
+    model_monitor
+)
+
+from DocumentUploadAPI.safety.input_validator import (
+    InputValidator
+)
+from DocumentUploadAPI.agents.agent_orchestrator import (
+    AgentOrchestrator
+)
 
 app = FastAPI(
     title="Agentic AI Document Upload API",
     description="Upload documents for Agentic AI processing",
     version="1.0.0"
 )
+
+
+@app.exception_handler(ApplicationError)
+async def application_error_handler(
+    request: Request,
+    exc: ApplicationError
+):
+
+    logger.warning(
+        "Application error: %s",
+        type(exc).__name__
+    )
+
+    return JSONResponse(
+
+        status_code=exc.status_code,
+
+        content={
+
+            "status": "error",
+
+            "message": exc.message
+        }
+    )
+
+
+@app.exception_handler(RequestValidationError)
+async def validation_error_handler(
+    request: Request,
+    exc: RequestValidationError
+):
+
+    logger.warning(
+        "Invalid request format"
+    )
+
+    return JSONResponse(
+
+        status_code=422,
+
+        content={
+
+            "status": "error",
+
+            "message": (
+                "Invalid request format. "
+                "Please check your input."
+            )
+        }
+    )
+
+
+@app.exception_handler(Exception)
+async def global_exception_handler(
+    request: Request,
+    exc: Exception
+):
+
+    logger.error(
+        "Unhandled exception: %s",
+        type(exc).__name__
+    )
+
+    return JSONResponse(
+
+        status_code=500,
+
+        content={
+
+            "status": "error",
+
+            "message": (
+                "An unexpected error occurred. "
+                "Please try again later."
+            )
+        }
+    )
+
 
 vector_store = VectorStoreService()
 
@@ -71,22 +177,6 @@ class ChatRequest(BaseModel):
         le=1
     )
 
-  
-@app.post("/retrieve")
-def retrieve_documents(request: ChatRequest):
-
-    documents = retrieval_service.retrieve_documents(
-        query=request.question,
-        top_k=request.top_k,
-        min_similarity=request.min_similarity
-    )
-
-    return {
-        "question": request.question,
-        "total_retrieved": len(documents),
-        "documents": documents
-    }
-
 @app.post("/chat")
 def chat(request: ChatRequest):
 
@@ -107,13 +197,69 @@ def chat(request: ChatRequest):
 
     except Exception:
 
-        logger.exception("RAG response generation failed")
+        logger.exception(
+            "RAG response generation failed"
+        )
 
         raise HTTPException(
             status_code=500,
-            detail="Unable to generate response."
+            detail="Unable to generate RAG response."
         )
+
   
+@app.post("/retrieve")
+def retrieve_documents(request: ChatRequest):
+
+    documents = retrieval_service.retrieve_documents(
+        query=request.question,
+        top_k=request.top_k,
+        min_similarity=request.min_similarity
+    )
+
+    return {
+        "question": request.question,
+        "total_retrieved": len(documents),
+        "documents": documents
+    }
+
+class AgentChatRequest(BaseModel):
+
+    question: str = Field(
+        ...,
+        min_length=1,
+        max_length=2000,
+        description="Customer support question"
+    )
+
+# Initialize Agent Orchestrator
+agent_orchestrator = AgentOrchestrator(
+    retrieval_service
+)
+
+
+# Initialize Safety Service
+safe_agent_service = SafeAgentService(
+    agent_orchestrator
+)
+
+
+
+@app.post("/agent/chat")
+def agent_chat(request: AgentChatRequest):
+    return safe_agent_service.execute(
+        question=request.question
+    )
+  
+@app.get("/monitor/metrics")
+def get_model_metrics():
+
+    return model_monitor.get_metrics()
+
+
+@app.get("/monitor/health")
+def get_model_health():
+
+    return model_monitor.check_model_health()
 
 class ChunkRequest(BaseModel):
     text: str
@@ -145,6 +291,11 @@ def store_knowledge(request: KnowledgeRequest):
         documents
     )
 
+    logger.info(
+    "Document indexed successfully. Chunks: %s",
+    stored_count
+)
+
     return {
         "status": "success",
         "filename": request.filename,
@@ -153,6 +304,50 @@ def store_knowledge(request: KnowledgeRequest):
             vector_store.get_document_count()
         )
     }
+
+def add_documents(self, documents):
+
+    if not documents:
+        return 0
+
+    chunks = [
+        doc.page_content
+        for doc in documents
+    ]
+
+    metadatas = [
+        doc.metadata
+        for doc in documents
+    ]
+
+    print("Generating embeddings for:", len(chunks))
+
+    embeddings = self.embedding_service.generate_embeddings(
+        chunks
+    )
+
+    print("Embeddings generated:", len(embeddings))
+
+    if len(embeddings) != len(chunks):
+        raise ValueError("Embedding count mismatch")
+
+    ids = [
+        str(uuid.uuid4())
+        for _ in chunks
+    ]
+
+    print("Adding documents to ChromaDB")
+
+    self.collection.add(
+        ids=ids,
+        documents=chunks,
+        embeddings=embeddings,
+        metadatas=metadatas
+    )
+
+    print("ChromaDB count:", self.collection.count())
+
+    return len(chunks)
 
 
 @app.post("/knowledge/search")
@@ -237,30 +432,84 @@ def home():
 
 @app.post("/upload")
 async def upload_document(file: UploadFile = File(...)):
+    try:
+        print("Filename:", file.filename)
 
-    extension = Path(file.filename).suffix.lower()
+        before_count = vector_store.get_document_count()
 
-    if extension not in ALLOWED_EXTENSIONS:
-        raise HTTPException(
-            status_code=400,
-            detail="Only PDF, DOCX and TXT files are allowed"
+        print("Vector count before upload:", before_count)
+
+        # Step 1: Read file
+        file_content = await file.read(
+            InputValidator.MAX_FILE_SIZE + 1
+        )
+        print("File size:", len(file_content), "bytes")
+
+        # Step 2: Extract text
+        extracted_text = await run_in_threadpool(
+            InputValidator.extract_and_validate,
+            filename=file.filename,
+            content=file_content
         )
 
-    filename = f"{uuid.uuid4()}{extension}"
-    filepath = UPLOAD_DIR / filename
+        print("Extracted characters:", len(extracted_text))
 
-    try:
-        with filepath.open("wb") as buffer:
-            shutil.copyfileobj(file.file, buffer)
+        # Step 3: Create chunks
+        documents = chunking_service.create_document_chunks(
+            text=extracted_text,
+            filename=file.filename
+        )
+        print("Chunks created:", len(documents))
+        if not documents:
+            raise HTTPException(
+                status_code=400,
+                detail="No document chunks generated."
+            )
+
+        # Step 4: Store embeddings
+        stored_count = await run_in_threadpool(
+            vector_store.add_documents,
+            documents
+        )
+        print("Chunks stored:", stored_count)
+
+        # Step 5: Verify storage
+        after_count = vector_store.get_document_count()
+
+        print("Vector count after upload:", after_count)
+
+        if stored_count <= 0 or after_count <= before_count:
+            raise HTTPException(
+                status_code=500,
+                detail="Document indexing could not be confirmed."
+            )
+
+        print("========== INGESTION SUCCESS ==========")
+
+        return {
+            "status": "success",
+            "filename": file.filename,
+            "extracted_characters": len(extracted_text),
+            "chunks_created": len(documents),
+            "chunks_stored": stored_count,
+            "vectors_before": before_count,
+            "vectors_after": after_count,
+            "message": "Document indexed successfully"
+        }
+
+    except (ApplicationError, HTTPException):
+        raise
+
+    except Exception:
+        logger.exception("Document ingestion failed")
+        raise HTTPException(
+            status_code=500,
+            detail="Document ingestion failed."
+        )
+
     finally:
         await file.close()
 
-    return {
-        "message": "Document uploaded successfully",
-        "original_filename": file.filename,
-        "saved_filename": filename,
-        "location": str(filepath)
-    }
 
 
 @app.get("/documents")
